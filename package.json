@@ -1,0 +1,22 @@
+{
+  "name": "zero-doctrine",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "build:standalone": "vite build --config vite.standalone.config.ts && node scripts/build-standalone.mjs",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  }
+}
