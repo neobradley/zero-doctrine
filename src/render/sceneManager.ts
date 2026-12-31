@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { OPERATOR_MAP } from '../data/operators';
-import type { BattleEvent, BattleUnitState, MissionType, SceneMood } from '../data/types';
+import type { BattleEvent, BattleUnitState, MissionType, PlayableGeneralId, SceneMood } from '../data/types';
+import { createGeneralBackdrop } from './generalDiorama';
+import type { GeneralBackdropVisual } from './generalDiorama';
 import { createHelideckDiorama, createRosterPedestal } from './helideckDiorama';
 import type { HelideckEnv } from './helideckDiorama';
 import { createSkyDomeTexture } from './proceduralTextures';
-import { createUnitVisual } from './unitMeshFactory';
+import { createUnitVisual, disposeUnitVisual } from './unitMeshFactory';
 import type { UnitVisual } from './unitMeshFactory';
 import { VfxSystem } from './vfxSystem';
 
@@ -35,8 +37,10 @@ export class SceneManager {
   renderer: THREE.WebGLRenderer;
   battleScene: THREE.Scene;
   rosterScene: THREE.Scene;
+  generalScene: THREE.Scene;
   battleCamera: THREE.PerspectiveCamera;
   rosterCamera: THREE.PerspectiveCamera;
+  generalCamera: THREE.PerspectiveCamera;
 
   private helideck: HelideckEnv;
   private vfx: VfxSystem;
@@ -44,7 +48,11 @@ export class SceneManager {
   private battleUnits = new Map<string, UnitVisual>();
   private rosterUnits: { id: string; vis: UnitVisual }[] = [];
   private rosterTurnGroup: THREE.Group;
-  private mode: 'battle' | 'roster' = 'roster';
+  private generalSkyMesh: THREE.Mesh;
+  private generalKeyLight: THREE.DirectionalLight;
+  private generalRimLight: THREE.DirectionalLight;
+  private activeGeneralBackdrop: GeneralBackdropVisual | null = null;
+  private mode: 'battle' | 'roster' | 'general' = 'roster';
 
   private battleRimLight: THREE.DirectionalLight;
   private battleSkyMesh: THREE.Mesh;
@@ -186,6 +194,44 @@ export class SceneManager {
     this.rosterTurnGroup.add(this.rosterVfx.group);
     this.rosterScene.add(this.rosterTurnGroup);
 
+    // General Command Showcase Scene (dedicated 3D strategic backdrop)
+    this.generalScene = new THREE.Scene();
+    this.generalScene.background = new THREE.Color(0x071320);
+    this.generalScene.fog = new THREE.FogExp2(0x071320, 0.036);
+    this.generalScene.environment = envTex;
+    this.generalScene.environmentIntensity = 0.78;
+
+    this.generalSkyMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(42, 20, 12),
+      new THREE.MeshBasicMaterial({
+        map: createSkyDomeTexture('general_skyeye'),
+        side: THREE.BackSide,
+        fog: false,
+        depthWrite: false,
+      }),
+    );
+    this.generalScene.add(this.generalSkyMesh);
+
+    this.generalCamera = new THREE.PerspectiveCamera(36, 16 / 9, 0.1, 85);
+    this.generalCamera.position.set(0, 2.7, 9.6);
+    this.generalCamera.lookAt(0, 1.25, 0);
+
+    this.generalScene.add(new THREE.HemisphereLight(0x9bd2ff, 0x091018, 0.9));
+    this.generalKeyLight = new THREE.DirectionalLight(0xe0f2fe, 2.1);
+    this.generalKeyLight.position.set(4.5, 9.5, 7);
+    this.generalKeyLight.castShadow = true;
+    this.generalKeyLight.shadow.mapSize.set(1024, 1024);
+    this.generalKeyLight.shadow.camera.left = -5.5;
+    this.generalKeyLight.shadow.camera.right = 5.5;
+    this.generalKeyLight.shadow.camera.top = 5.5;
+    this.generalKeyLight.shadow.camera.bottom = -5.5;
+    this.generalKeyLight.shadow.bias = -0.0004;
+    this.generalScene.add(this.generalKeyLight);
+
+    this.generalRimLight = new THREE.DirectionalLight(0x38bdf8, 1.65);
+    this.generalRimLight.position.set(-7, 5, -6);
+    this.generalScene.add(this.generalRimLight);
+
     this.resize();
   }
 
@@ -197,34 +243,71 @@ export class SceneManager {
     const aspect = w / h;
     this.battleCamera.aspect = aspect;
     this.rosterCamera.aspect = aspect;
+    this.generalCamera.aspect = aspect;
 
-    // Pull camera back & adjust framing cleanly for mobile portrait viewports
+    // Pull camera back & adjust framing cleanly for mobile portrait & short landscape viewports
     if (aspect < 0.9) {
       this.battleCamera.fov = 54;
       this.baseBattleCamPos.set(-4.2, 13.8, 19.6);
       this.baseBattleLook.set(-0.3, -0.8, -0.1);
       this.rosterCamera.position.set(0, 2.75, 11.8);
       this.rosterCamera.lookAt(0, 0.9, 0);
+      this.generalCamera.position.set(0, 3.0, 11.4);
+      this.generalCamera.lookAt(0, 1.25, 0);
     } else if (aspect < 1.35) {
       this.battleCamera.fov = 46;
       this.baseBattleCamPos.set(-5.4, 10.2, 14.2);
       this.baseBattleLook.set(0.0, 0.2, -0.2);
       this.rosterCamera.position.set(0, 2.5, 10.6);
       this.rosterCamera.lookAt(0, 0.95, 0);
+      this.generalCamera.position.set(0, 2.8, 10.4);
+      this.generalCamera.lookAt(0, 1.25, 0);
+    } else if (h < 520 || aspect > 2.0) {
+      this.battleCamera.fov = 43;
+      this.baseBattleCamPos.set(-5.0, 8.8, 12.6);
+      this.baseBattleLook.set(0.1, 0.45, -0.35);
+      this.rosterCamera.position.set(0, 2.35, 11.8);
+      this.rosterCamera.lookAt(0, 0.95, 0);
+      this.generalCamera.position.set(0, 2.65, 11.2);
+      this.generalCamera.lookAt(0, 1.25, 0);
     } else {
       this.battleCamera.fov = 40;
       this.baseBattleCamPos.set(-4.8, 8.2, 11.5);
       this.baseBattleLook.set(0.2, 0.7, -0.4);
       this.rosterCamera.position.set(0, 2.38, 11.2);
       this.rosterCamera.lookAt(0, 1.0, 0);
+      this.generalCamera.position.set(0, 2.65, 10.4);
+      this.generalCamera.lookAt(0, 1.28, 0);
     }
 
     this.battleCamera.updateProjectionMatrix();
     this.rosterCamera.updateProjectionMatrix();
+    this.generalCamera.updateProjectionMatrix();
   }
 
-  setSceneMode(mode: 'battle' | 'roster'): void {
+  setSceneMode(mode: 'battle' | 'roster' | 'general'): void {
     this.mode = mode;
+  }
+
+  setShowcaseGeneral(generalId: PlayableGeneralId): void {
+    if (this.activeGeneralBackdrop?.generalId === generalId) return;
+    if (this.activeGeneralBackdrop) {
+      this.generalScene.remove(this.activeGeneralBackdrop.root);
+      this.activeGeneralBackdrop.dispose();
+      this.activeGeneralBackdrop = null;
+    }
+    const next = createGeneralBackdrop(generalId);
+    this.activeGeneralBackdrop = next;
+    this.generalScene.add(next.root);
+
+    const skyMat = this.generalSkyMesh.material as THREE.MeshBasicMaterial;
+    skyMat.map = createSkyDomeTexture(`general_${generalId}`);
+    skyMat.needsUpdate = true;
+
+    this.generalScene.background = new THREE.Color(next.fogHex);
+    (this.generalScene.fog as THREE.FogExp2).color.setHex(next.fogHex);
+    this.generalRimLight.color.setHex(next.rimHex);
+    this.generalKeyLight.color.setHex(next.keyHex);
   }
 
   setCutInEnabled(enabled: boolean): void {
@@ -312,11 +395,24 @@ export class SceneManager {
     this.clearCutIn();
     for (const vis of this.battleUnits.values()) {
       this.battleScene.remove(vis.root);
+      disposeUnitVisual(vis);
     }
     this.battleUnits.clear();
   }
 
   syncUnits(allies: BattleUnitState[], enemies: BattleUnitState[]): void {
+    const activeUids = new Set<string>();
+    for (const u of [...allies, ...enemies]) {
+      activeUids.add(u.uid);
+    }
+    for (const [uid, vis] of this.battleUnits.entries()) {
+      if (!activeUids.has(uid)) {
+        this.battleScene.remove(vis.root);
+        disposeUnitVisual(vis);
+        this.battleUnits.delete(uid);
+      }
+    }
+
     for (const u of [...allies, ...enemies]) {
       let vis = this.battleUnits.get(u.uid);
       if (!vis) {
@@ -391,6 +487,19 @@ export class SceneManager {
             mat.emissiveIntensity = origIntensity;
             mat.transparent = origTrans;
             mat.opacity = origOpacity;
+          }
+        }
+      }
+    }
+
+    if (this.battleUnits.size > 12) {
+      for (const u of enemies) {
+        if (!u.alive) {
+          const deadVis = this.battleUnits.get(u.uid);
+          if (deadVis) {
+            this.battleScene.remove(deadVis.root);
+            disposeUnitVisual(deadVis);
+            this.battleUnits.delete(u.uid);
           }
         }
       }
@@ -474,6 +583,7 @@ export class SceneManager {
   setRosterSquad(squadIds: string[], selectedOperatorId?: string): void {
     for (const old of this.rosterUnits) {
       this.rosterTurnGroup.remove(old.vis.root);
+      disposeUnitVisual(old.vis);
     }
     this.rosterUnits = [];
 
@@ -564,11 +674,12 @@ export class SceneManager {
   projectUnits(units: BattleUnitState[]): ProjectedUnitPos[] {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
-    const padX = w < 680 ? 46 : 48;
-    const minY = w < 680 ? 110 : 72;
-    const maxY = h - 144;
-    const minSepX = w < 680 ? 88 : 104;
-    const minSepY = w < 680 ? 54 : 58;
+    const isShortLandscape = h < 520 && w >= 600;
+    const padX = w < 680 ? 44 : 48;
+    const minY = isShortLandscape ? 54 : w < 680 ? 110 : 72;
+    const maxY = Math.max(minY + 80, h - (isShortLandscape ? 98 : 144));
+    const minSepX = isShortLandscape ? 84 : w < 680 ? 88 : 104;
+    const minSepY = isShortLandscape ? 40 : w < 680 ? 54 : 58;
 
     const results: ProjectedUnitPos[] = units.map((u) => {
       const vis = this.battleUnits.get(u.uid);
@@ -692,6 +803,9 @@ export class SceneManager {
       );
       this.battleCamera.lookAt(this.tempLook);
       this.renderer.render(this.battleScene, this.battleCamera);
+    } else if (this.mode === 'general') {
+      this.activeGeneralBackdrop?.update(this.clockTime, dt);
+      this.renderer.render(this.generalScene, this.generalCamera);
     } else {
       this.rosterVfx.update(dt);
       this.rosterTurnGroup.rotation.y = Math.sin(this.clockTime * 0.4) * 0.24;

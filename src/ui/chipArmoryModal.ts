@@ -228,7 +228,7 @@ export function renderChipArmoryModal(
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop armory-backdrop';
   backdrop.innerHTML = `
-    <div class="modal-card chip-armory-modal" role="dialog" aria-label="戰術晶片庫與強化">
+    <div class="modal-card chip-armory-modal" data-scroll-id="armory-modal" role="dialog" aria-label="戰術晶片庫與強化">
       <div class="armory-header">
         <div>
           <div class="mission-code">TACTICAL CHIP ARMORY · 軍費 ${store.data.resources.credits} CR · 情報 ${store.data.resources.intel}</div>
@@ -276,7 +276,7 @@ export function renderChipArmoryModal(
         </div>
       </div>
 
-      <div class="armory-grid">
+      <div class="armory-grid" data-scroll-id="armory-grid">
         ${cardsHtml || '<div class="armory-empty">此篩選條件下尚無晶片，可點擊上方鑄造或切換「全部」。</div>'}
       </div>
     </div>

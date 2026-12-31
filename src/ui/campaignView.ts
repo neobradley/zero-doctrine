@@ -4,7 +4,7 @@ import { THREAT_PROTOCOLS, computeProtocolSummary } from '../data/protocols';
 import type { MissionDef } from '../data/types';
 import type { SaveStore } from '../store/saveStore';
 
-export type CampaignTab = 1 | 2 | 3 | 'apex' | 'endless';
+export type CampaignTab = 1 | 2 | 3 | 4 | 'apex' | 'endless';
 
 export interface CampaignCallbacks {
   onSelectChapter(chapter: CampaignTab): void;
@@ -50,6 +50,7 @@ export function renderCampaignView(
 
   const ch2Unlocked = (campaign.clearedStars.m1_3 ?? 0) > 0;
   const ch3Unlocked = (campaign.clearedStars.m2_3 ?? 0) > 0 || store.getHighestOperatorLevel() >= 10;
+  const ch4Unlocked = (campaign.clearedStars.m3_3 ?? 0) > 0 || store.getHighestOperatorLevel() >= 18;
   const apexUnlocked = ch3Unlocked;
   const protoSummary = computeProtocolSummary(campaign.selectedProtocols);
   const selectedSet = new Set(campaign.selectedProtocols);
@@ -62,14 +63,19 @@ export function renderCampaignView(
 
   const chapterTabsHtml = [
     ...CHAPTERS.map((ch) => {
-      const locked = (ch.id === 2 && !ch2Unlocked) || (ch.id === 3 && !ch3Unlocked);
+      const locked =
+        (ch.id === 2 && !ch2Unlocked) ||
+        (ch.id === 3 && !ch3Unlocked) ||
+        (ch.id === 4 && !ch4Unlocked);
       const shortTitle =
         ch.id === 1
           ? 'Ch1 海峽迷霧'
           : ch.id === 2
             ? 'Ch2 暗網斷流'
-            : 'Ch3 矽盾裂變';
-      const lockText = ch.id === 2 ? '通關 1-3' : '2-3/LV.10';
+            : ch.id === 3
+              ? 'Ch3 矽盾裂變'
+              : 'Ch4 灰色海峽';
+      const lockText = ch.id === 2 ? '通關 1-3' : ch.id === 3 ? '2-3/LV.10' : '3-3/LV.18';
       return `
         <button
           class="chapter-tab ${ch.id === activeChapter ? 'active' : ''}"
@@ -245,8 +251,14 @@ export function renderCampaignView(
       const prevCleared =
         globalIdx === 0 ||
         (m.id === 'm3_1' && ch3Unlocked) ||
+        (m.id === 'm4_1' && ch4Unlocked) ||
         (campaign.clearedStars[MISSIONS[globalIdx - 1].id] ?? 0) > 0;
-      const lockLabel = m.id === 'm3_1' ? '需通關 2-3 或 LV.10' : '需先通關前役';
+      const lockLabel =
+        m.id === 'm3_1'
+          ? '需通關 2-3 或 LV.10'
+          : m.id === 'm4_1'
+            ? '需通關 3-3 或 LV.18'
+            : '需先通關前役';
       return renderMissionCard(m, prevCleared, lockLabel);
     }).join('');
 
@@ -328,7 +340,7 @@ export function renderCampaignView(
       const raw = btn.dataset.chapter;
       if (raw === 'endless') cb.onSelectChapter('endless');
       else if (raw === 'apex') cb.onSelectChapter('apex');
-      else cb.onSelectChapter(Number(raw) as 1 | 2 | 3);
+      else cb.onSelectChapter(Number(raw) as 1 | 2 | 3 | 4);
     });
   });
 

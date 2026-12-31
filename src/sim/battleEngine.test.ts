@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import { INTEL_LOG_MAP } from '../data/chips';
 import { EVENT_MAP } from '../data/events';
-import { APEX_MISSIONS, MISSION_MAP, MISSIONS } from '../data/missions';
+import { APEX_MISSIONS, CHAPTERS, MISSION_MAP, MISSIONS } from '../data/missions';
 import { OPERATOR_MAP } from '../data/operators';
 import { BattleEngine } from './battleEngine';
-import { computeEffectiveStats, getScaledChipStats, scoreChip } from './stats';
+import {
+  applySynergyMod,
+  computeEffectiveStats,
+  computeUnitSynergyMod,
+  getScaledChipStats,
+  scoreChip,
+} from './stats';
 import { SaveStore, createDefaultSave } from '../store/saveStore';
 import type { StorageLike } from '../store/saveStore';
 
@@ -433,9 +440,16 @@ describe('BattleEngine & SaveStore MVP mechanics', () => {
 
     expect(rvEngine.allyEnergy).toBeGreaterThanOrEqual(15);
     for (let i = 0; i < rvEngine.allies.length; i++) {
-      expect(rvEngine.allies[i].spd).toBe(Math.round(skyEngine.allies[i].spd * 1.1));
-      rvEngine.allies[i].tm = 20;
-      rvEngine.allies[i].statuses.push(
+      const u = rvEngine.allies[i];
+      const def = OPERATOR_MAP[u.defId];
+      const baseWithSyn = applySynergyMod(
+        computeEffectiveStats(def, rvSave.operators[u.defId], rvSave.chipInventory),
+        computeUnitSynergyMod(u.defId, rvSave.activeSquadIds, 'redvolt').total,
+      );
+      expect(u.spd).toBe(Math.round(baseWithSyn.spd * 1.1));
+      expect(skyEngine.allies[i].spd).toBeGreaterThan(0);
+      u.tm = 20;
+      u.statuses.push(
         { type: 'mark', turns: 2 },
         { type: 'blind', turns: 1 },
         { type: 'atk_down', turns: 2 },
@@ -649,9 +663,13 @@ describe('BattleEngine & SaveStore MVP mechanics', () => {
 
     expect(engine.allyEnergy).toBeGreaterThanOrEqual(12);
     const fog = engine.allies.find((a) => a.defId === 'fogbell')!;
-    const skyFog = skyEngine.allies.find((a) => a.defId === 'fogbell')!;
+    const fogWithSyn = applySynergyMod(
+      computeEffectiveStats(OPERATOR_MAP.fogbell, icSave.operators.fogbell, icSave.chipInventory),
+      computeUnitSynergyMod('fogbell', icSave.activeSquadIds, 'ironclad').total,
+    );
+    expect(skyEngine.allies.length).toBe(4);
     expect(fog.shield).toBe(Math.round(fog.maxHp * 0.2));
-    expect(fog.counterChance).toBeCloseTo(Math.min(0.65, skyFog.counterChance + 0.1), 5);
+    expect(fog.counterChance).toBeCloseTo(Math.min(0.65, fogWithSyn.counterChance + 0.1), 5);
     expect(fog.statuses.some((s) => s.type === 'shield')).toBe(true);
 
     // 1★ supply_drop heals bruised ally and grants shield
@@ -755,7 +773,8 @@ describe('BattleEngine & SaveStore MVP mechanics', () => {
   });
 
   it('registers Chapter 3, dilemma_silicon_accord, and Apex Boss Raids dropping mythic chips', () => {
-    expect(MISSIONS.length).toBe(9);
+    expect(MISSIONS.length).toBe(12);
+    expect(CHAPTERS.length).toBe(4);
     expect(APEX_MISSIONS.length).toBe(3);
     expect(MISSION_MAP.m3_1.chapter).toBe(3);
     expect(MISSION_MAP.m3_2.dilemma?.id).toBe('dilemma_silicon_accord');
@@ -814,5 +833,104 @@ describe('BattleEngine & SaveStore MVP mechanics', () => {
     store.setSettings({ cutInEnabled: false });
     const reloaded = new SaveStore(storage);
     expect(reloaded.data.settings.cutInEnabled).toBe(false);
+  });
+
+  it('registers Chapter 4 (m4_1..m4_3), dilemma_corridor_charter, and all 5 Chapter 4 intel logs', () => {
+    expect(MISSION_MAP.m4_1.chapter).toBe(4);
+    expect(MISSION_MAP.m4_2.chapter).toBe(4);
+    expect(MISSION_MAP.m4_3.chapter).toBe(4);
+    expect(MISSION_MAP.m4_2.dilemma?.id).toBe('dilemma_corridor_charter');
+    expect(MISSION_MAP.m4_3.enemies.filter((e) => e.isBoss).length).toBe(2);
+    expect(MISSION_MAP.m4_3.rewards.dropChip?.rarity).toBe('mythic');
+
+    for (const id of ['log_m4_1', 'log_m4_2', 'log_c4_choice_a', 'log_c4_choice_b', 'log_m4_3']) {
+      expect(INTEL_LOG_MAP[id]).toBeDefined();
+    }
+
+    const storeA = new SaveStore(createMemoryStorage());
+    const optA = MISSION_MAP.m4_2.dilemma!.options[0];
+    storeA.applyDilemmaChoice('dilemma_corridor_charter', optA);
+    expect(storeA.data.resources.corridorHedging).toBe(10 + optA.hedgingDelta);
+    expect(storeA.data.campaign.unlockedIntelLogs.includes('log_c4_choice_a')).toBe(true);
+    expect(storeA.data.chipInventory.some((c) => c.id === 'chip_elite_charter_shd')).toBe(true);
+
+    const storeB = new SaveStore(createMemoryStorage());
+    const optB = MISSION_MAP.m4_2.dilemma!.options[1];
+    storeB.applyDilemmaChoice('dilemma_corridor_charter', optB);
+    expect(storeB.data.resources.corridorHedging).toBe(10 + optB.hedgingDelta);
+    expect(storeB.data.campaign.unlockedIntelLogs.includes('log_c4_choice_b')).toBe(true);
+    expect(storeB.data.chipInventory.some((c) => c.id === 'chip_elite_charter_spd')).toBe(true);
+  });
+
+  it('allows a trained LV.24 squad with upgraded chips to clear Chapter 4 HVT (m4_2) and Boss (m4_3)', () => {
+    const store = new SaveStore(createMemoryStorage());
+    store.data.activeSquadIds = ['fogbell', 'ghostband', 'anvil', 'viper'];
+    store.data.resources.precisionStockpile = 100;
+    store.data.settings.battleMode = 'auto';
+    store.data.settings.speed = 4;
+
+    for (const id of store.data.activeSquadIds) {
+      store.data.operators[id].level = 24;
+      store.data.operators[id].stars = 4;
+    }
+
+    const ch4Chips = [
+      { id: 'c4_spd_1', slot: 'spd' as const, name: '測試機動核', rarity: 'elite' as const, enhanceLevel: 4, spdBonus: 28, atkBonus: 36 },
+      { id: 'c4_pen_1', slot: 'pen' as const, name: '測試穿甲核', rarity: 'elite' as const, enhanceLevel: 4, penBonus: 0.3, potBonus: 0.22, atkBonus: 48 },
+      { id: 'c4_shd_1', slot: 'shd' as const, name: '測試護盾核', rarity: 'elite' as const, enhanceLevel: 4, hpBonus: 420, shieldBonus: 380, counterChance: 0.18 },
+    ];
+    store.data.chipInventory.push(...ch4Chips);
+    store.equipChip('ghostband', 0, 'c4_spd_1');
+    store.equipChip('viper', 1, 'c4_pen_1');
+    store.equipChip('anvil', 2, 'c4_shd_1');
+
+    const engM42 = new BattleEngine(MISSION_MAP.m4_2, store.data, undefined, 77);
+    for (let i = 0; i < 60 * 120 && !engM42.finished; i++) {
+      engM42.step(1 / 60);
+    }
+    expect(engM42.finished).toBe(true);
+    expect(engM42.result?.won).toBe(true);
+
+    const engM43 = new BattleEngine(MISSION_MAP.m4_3, store.data, undefined, 88);
+    for (let i = 0; i < 60 * 150 && !engM43.finished; i++) {
+      engM43.step(1 / 60);
+    }
+    expect(engM43.finished).toBe(true);
+    expect(engM43.result?.won).toBe(true);
+  });
+
+  it('applies General Affinity and Operator Bond stat bonuses in BattleEngine', () => {
+    // 1. General Affinity: VIPER under SKYEYE (core: atk+10%, pen+6%, spd+5) vs REDVOLT (no viper affinity)
+    const skySave = createDefaultSave();
+    skySave.selectedGeneralId = 'skyeye';
+    skySave.activeSquadIds = ['viper'];
+    const skyEng = new BattleEngine(MISSION_MAP.m1_1, skySave, undefined, 11);
+    const skyViper = skyEng.allies[0];
+
+    const rvSave = createDefaultSave();
+    rvSave.selectedGeneralId = 'redvolt';
+    rvSave.activeSquadIds = ['viper'];
+    const rvEng = new BattleEngine(MISSION_MAP.m1_1, rvSave, undefined, 11);
+    const rvViper = rvEng.allies[0];
+
+    expect(skyViper.atk).toBeGreaterThan(rvViper.atk);
+    expect(skyViper.pen).toBeGreaterThan(rvViper.pen);
+
+    // 2. Operator Bond: GHOSTBAND + VIPER activates bond_mark_sniper (+6% atk, +4 spd, +4% pen)
+    const soloSave = createDefaultSave();
+    soloSave.selectedGeneralId = 'shadownet';
+    soloSave.activeSquadIds = ['viper'];
+    const soloEng = new BattleEngine(MISSION_MAP.m1_1, soloSave, undefined, 12);
+
+    const pairSave = createDefaultSave();
+    pairSave.selectedGeneralId = 'shadownet';
+    pairSave.activeSquadIds = ['viper', 'ghostband'];
+    const pairEng = new BattleEngine(MISSION_MAP.m1_1, pairSave, undefined, 12);
+
+    const soloViper = soloEng.allies[0];
+    const pairViper = pairEng.allies.find((a) => a.defId === 'viper')!;
+    expect(pairViper.atk).toBeGreaterThan(soloViper.atk);
+    expect(pairViper.spd).toBeGreaterThan(soloViper.spd);
+    expect(pairViper.pen).toBeGreaterThan(soloViper.pen);
   });
 });

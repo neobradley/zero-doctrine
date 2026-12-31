@@ -1127,3 +1127,32 @@ export function createUnitVisual(style: ModelStyle, accentHex: string): UnitVisu
     baseRing,
   };
 }
+
+export function disposeUnitVisual(vis: UnitVisual): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+
+  vis.root.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      if (child.geometry) geometries.add(child.geometry);
+      const mat = child.material;
+      if (Array.isArray(mat)) {
+        for (const m of mat) materials.add(m);
+      } else if (mat) {
+        materials.add(mat);
+      }
+    }
+  });
+
+  for (const geo of geometries) geo.dispose();
+  // Do NOT dispose mat.map or mat.bumpMap — they are shared cached textures in proceduralTextures.ts
+  for (const mat of materials) mat.dispose();
+
+  vis.flashMeshes.length = 0;
+  vis.originalColors.length = 0;
+  vis.originalEmissiveIntensities.length = 0;
+  vis.originalOpacities.length = 0;
+  vis.originalTransparents.length = 0;
+  vis.rotors = undefined;
+  vis.cloakParts = undefined;
+}

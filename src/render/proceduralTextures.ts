@@ -520,7 +520,15 @@ export function getPedestalTexture(): THREE.CanvasTexture {
   return pedestalCache;
 }
 
-export function createSkyDomeTexture(mood: SceneMood | 'roster'): THREE.CanvasTexture {
+export type SkyDomeMood =
+  | SceneMood
+  | 'roster'
+  | 'general_skyeye'
+  | 'general_shadownet'
+  | 'general_ironclad'
+  | 'general_redvolt';
+
+export function createSkyDomeTexture(mood: SkyDomeMood): THREE.CanvasTexture {
   const hit = skyCache.get(mood);
   if (hit) return hit;
 
@@ -534,7 +542,31 @@ export function createSkyDomeTexture(mood: SceneMood | 'roster'): THREE.CanvasTe
   const ctx = canvas.getContext('2d')!;
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
 
-  if (mood === 'dusk') {
+  if (mood === 'general_skyeye') {
+    grad.addColorStop(0.0, '#040d1a');
+    grad.addColorStop(0.38, '#0c2842');
+    grad.addColorStop(0.56, '#14486b');
+    grad.addColorStop(0.75, '#091b2e');
+    grad.addColorStop(1.0, '#040b14');
+  } else if (mood === 'general_shadownet') {
+    grad.addColorStop(0.0, '#030d0f');
+    grad.addColorStop(0.38, '#08272b');
+    grad.addColorStop(0.56, '#0f4240');
+    grad.addColorStop(0.75, '#061c1d');
+    grad.addColorStop(1.0, '#030a0c');
+  } else if (mood === 'general_ironclad') {
+    grad.addColorStop(0.0, '#0f0909');
+    grad.addColorStop(0.38, '#2b1214');
+    grad.addColorStop(0.56, '#4a2216');
+    grad.addColorStop(0.75, '#220e0f');
+    grad.addColorStop(1.0, '#0c0606');
+  } else if (mood === 'general_redvolt') {
+    grad.addColorStop(0.0, '#0a0616');
+    grad.addColorStop(0.38, '#221040');
+    grad.addColorStop(0.56, '#3a1868');
+    grad.addColorStop(0.75, '#170b2b');
+    grad.addColorStop(1.0, '#070410');
+  } else if (mood === 'dusk') {
     grad.addColorStop(0.0, '#07101c');
     grad.addColorStop(0.32, '#12263a');
     grad.addColorStop(0.49, '#2b3d4f');

@@ -3,8 +3,16 @@ import type {
   ChipItem,
   OperatorDef,
   OperatorProgress,
+  PlayableGeneralId,
   UnitStats,
 } from '../data/types';
+import {
+  getGeneralAffinity,
+  getOperatorBondsForUnit,
+  type GeneralAffinityEntry,
+  type OperatorBondDef,
+  type SynergyStatMod,
+} from '../data/synergies';
 
 export function xpNeededForLevel(level: number): number {
   return 250 + (level - 1) * 140;
@@ -115,6 +123,52 @@ export function computeEffectiveStats(
     pot: Math.min(1.0, def.baseStats.pot + bonus.pot),
     counterChance: Math.min(0.65, def.baseStats.counterChance + bonus.counterChance),
     openingShield: bonus.shield,
+  };
+}
+
+export function computeUnitSynergyMod(
+  operatorId: string,
+  squadIds: string[],
+  generalId: PlayableGeneralId,
+): {
+  total: SynergyStatMod;
+  generalAffinity: GeneralAffinityEntry | null;
+  activeBonds: OperatorBondDef[];
+} {
+  const total: SynergyStatMod = {};
+  const addMod = (m: SynergyStatMod) => {
+    if (m.hpPct) total.hpPct = (total.hpPct ?? 0) + m.hpPct;
+    if (m.atkPct) total.atkPct = (total.atkPct ?? 0) + m.atkPct;
+    if (m.spdFlat) total.spdFlat = (total.spdFlat ?? 0) + m.spdFlat;
+    if (m.penFlat) total.penFlat = (total.penFlat ?? 0) + m.penFlat;
+    if (m.potFlat) total.potFlat = (total.potFlat ?? 0) + m.potFlat;
+    if (m.ctrFlat) total.ctrFlat = (total.ctrFlat ?? 0) + m.ctrFlat;
+    if (m.shieldFlat) total.shieldFlat = (total.shieldFlat ?? 0) + m.shieldFlat;
+  };
+
+  const generalAffinity = getGeneralAffinity(generalId, operatorId);
+  if (generalAffinity) addMod(generalAffinity.bonus);
+
+  const activeBonds = getOperatorBondsForUnit(operatorId, squadIds)
+    .filter((b) => b.active)
+    .map((b) => b.bond);
+  for (const bond of activeBonds) {
+    addMod(bond.bonus);
+  }
+
+  return { total, generalAffinity, activeBonds };
+}
+
+export function applySynergyMod(base: UnitStats, mod: SynergyStatMod): UnitStats {
+  return {
+    hp: Math.round(base.hp * (1 + (mod.hpPct ?? 0))),
+    atk: Math.round(base.atk * (1 + (mod.atkPct ?? 0))),
+    def: base.def,
+    spd: Math.round(base.spd + (mod.spdFlat ?? 0)),
+    pen: Math.min(0.85, Number((base.pen + (mod.penFlat ?? 0)).toFixed(2))),
+    pot: Math.min(1.0, Number((base.pot + (mod.potFlat ?? 0)).toFixed(2))),
+    counterChance: Math.min(0.7, Number((base.counterChance + (mod.ctrFlat ?? 0)).toFixed(2))),
+    openingShield: (base.openingShield ?? 0) + (mod.shieldFlat ?? 0),
   };
 }
 

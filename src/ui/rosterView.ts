@@ -1,9 +1,19 @@
 import { GENERALS, PLAYABLE_GENERALS } from '../data/generals';
 import { OPERATORS, OPERATOR_MAP } from '../data/operators';
+import {
+  GENERAL_AFFINITIES,
+  formatSynergyMod,
+  getActiveOperatorBonds,
+  getBestGeneralsForOperator,
+  getGeneralAffinity,
+  getOperatorBondsForUnit,
+} from '../data/synergies';
 import type { ChipSlotType, PlayableGeneralId } from '../data/types';
 import {
+  applySynergyMod,
   computeChipBonuses,
   computeEffectiveStats,
+  computeUnitSynergyMod,
   getCorridorDiscount,
   getSynergyCount,
   scoreChip,
@@ -16,7 +26,7 @@ import {
   formatScaledChipBonus,
   rarityLabel,
 } from './chipArmoryModal';
-import { detectSquadCombos, renderOperatorPortraitSvg } from './portraits';
+import { renderOperatorPortraitSvg } from './portraits';
 
 export interface RosterCallbacks {
   onSelectGeneral(id: PlayableGeneralId): void;
@@ -56,7 +66,12 @@ function findChipOwner(store: SaveStore, chipId: string): string | null {
   return null;
 }
 
-function estimateMaxLevels(currentLevel: number, currentXp: number, xpPool: number, maxCap = 5): { levels: number; cost: number } {
+function estimateMaxLevels(
+  currentLevel: number,
+  currentXp: number,
+  xpPool: number,
+  maxCap = 5,
+): { levels: number; cost: number } {
   let lvl = currentLevel;
   let xp = currentXp;
   let pool = xpPool;
@@ -97,38 +112,23 @@ function estimateSquadUpgrade(store: SaveStore): { count: number; totalCost: num
   return { count, totalCost };
 }
 
-export function renderRosterView(
+export function renderGeneralView(
   container: HTMLElement,
   store: SaveStore,
-  selectedOperatorId: string,
-  openChipSlot: 0 | 1 | 2 | null,
   cb: RosterCallbacks,
 ): void {
   const gen = GENERALS[store.data.selectedGeneralId];
-  const squadDefs = store.data.activeSquadIds
+  const squadIds = store.data.activeSquadIds;
+  const squadSet = new Set(squadIds);
+  const squadDefs = squadIds
     .map((id) => OPERATOR_MAP[id])
     .filter((d): d is NonNullable<typeof d> => Boolean(d));
   const synCount = getSynergyCount(squadDefs, gen.synergyFaction);
-  const combos = detectSquadCombos(store.data.activeSquadIds, store.data.selectedGeneralId);
 
-  const opDef = OPERATOR_MAP[selectedOperatorId] ?? OPERATORS[0];
-  const opProg = store.data.operators[opDef.id];
-  const stats = computeEffectiveStats(opDef, opProg, store.data.chipInventory);
-  const bonus = computeChipBonuses(opProg, store.data.chipInventory);
-  const nextStats = opProg.level < 30
-    ? computeEffectiveStats(opDef, { ...opProg, level: opProg.level + 1 }, store.data.chipInventory)
-    : stats;
+  const affinities = GENERAL_AFFINITIES[store.data.selectedGeneralId] ?? [];
+  const matchedInSquad = affinities.filter((a) => squadSet.has(a.operatorId)).length;
+  const activeBonds = getActiveOperatorBonds(squadIds);
 
-  const xpNeed = xpNeededForLevel(opProg.level);
-  const xpToNext = store.getXpToNextLevel(opDef.id);
-  const xpPct = Math.min(100, (opProg.xp / xpNeed) * 100);
-  const maxEst = estimateMaxLevels(opProg.level, opProg.xp, store.data.resources.xpPool, 5);
-  const squadEst = estimateSquadUpgrade(store);
-  const isDeployed = store.data.activeSquadIds.includes(opDef.id);
-  const discount = getCorridorDiscount(store.data.resources.corridorHedging);
-  const promoteIntel = 20 * opProg.stars;
-  const promoteCredits = Math.round(400 * opProg.stars * discount);
-  const recruitCost = Math.round((opDef.recruitCostCredits ?? 1800) * discount);
   const forgeCost = store.getForgeCost();
   const canForge =
     store.data.resources.credits >= forgeCost.credits && store.data.resources.intel >= forgeCost.intel;
@@ -157,26 +157,158 @@ export function renderRosterView(
     )
     .join('');
 
+  const affinitiesHtml = affinities
+    .map((a) => {
+      const op = OPERATOR_MAP[a.operatorId];
+      if (!op) return '';
+      const deployed = squadSet.has(a.operatorId);
+      const tierLabel = a.tier === 'core' ? '★王牌' : '◆協同';
+      return `
+        <div class="affinity-row ${deployed ? 'active' : ''}">
+          ${renderOperatorPortraitSvg(op.id, op.accentHex, 24)}
+          <div class="affinity-body">
+            <div class="affinity-top">
+              <strong>${op.callsign}</strong>
+              <span class="affinity-tier ${a.tier}">${tierLabel}</span>
+              <span class="affinity-status ${deployed ? 'active' : ''}">${deployed ? '先發中 ✓' : '待命中'}</span>
+            </div>
+            <div class="synergy-bonus-line">${formatSynergyMod(a.bonus)}</div>
+            <div class="affinity-desc">${a.title} · ${a.desc}</div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
   const combosHtml =
-    combos.length > 0
-      ? combos
+    activeBonds.length > 0
+      ? activeBonds
           .map(
-            (c) => `
+            (b) => `
           <div class="combo-chip">
-            <span class="combo-icon">${c.icon}</span>
+            <span class="combo-icon">${b.icon}</span>
             <div>
-              <strong>${c.name}</strong>
-              <span>${c.desc}</span>
+              <strong>${b.name}</strong>
+              <div class="synergy-bonus-line">${formatSynergyMod(b.bonus)}</div>
+              <span>${b.desc}</span>
             </div>
           </div>
         `,
           )
           .join('')
-      : '<div class="combo-empty">編入「GHOSTBAND+VIPER」或「VOLT+暗影」可啟動連攜加成。</div>';
+      : '<div class="combo-empty">目前先發尚無啟動的隊員特性搭檔；可於「小隊」分頁查看推薦搭檔組合。</div>';
+
+  container.innerHTML = `
+    <div class="roster-layout split-2col">
+      <aside class="roster-panel" data-scroll-id="general-left">
+        <div>
+          <div class="mission-code">${gen.callsign}</div>
+          <h2 class="section-title" style="margin-top:2px">${gen.doctrineName}</h2>
+          <p class="mission-brief" style="margin-top:4px">${gen.doctrineDesc}</p>
+        </div>
+        <div class="gen-switch-row">${genButtonsHtml}</div>
+        <div class="power-list">${powersHtml}</div>
+      </aside>
+
+      <div class="roster-stage-spacer">
+        <div class="synergy-pill">
+          ${gen.callsign} 指揮中心 · 適配先發 ${matchedInSquad}/4（羈絆充能 +${synCount * 6}%）
+        </div>
+        <div class="stage-hint">專屬 3D 將軍戰略投影 · 切換將軍即時變換背景</div>
+      </div>
+
+      <aside class="roster-panel" data-scroll-id="general-right">
+        <div class="combo-panel">
+          <div class="subpanel-head">
+            <span>將軍專屬適配（實戰屬性加成）</span>
+            <span>${matchedInSquad}/4 上陣</span>
+          </div>
+          <div class="affinity-list">${affinitiesHtml}</div>
+        </div>
+
+        <div class="combo-panel">
+          <div class="subpanel-head">先發隊員特性搭檔（已啟動 ${activeBonds.length}）</div>
+          <div class="combo-list">${combosHtml}</div>
+        </div>
+
+        <div class="forge-card">
+          <div class="subpanel-head">
+            <span>黑市戰術晶片鑄造</span>
+            <span class="forge-odds">精英率 ${eliteOdds}%</span>
+          </div>
+          <div class="forge-cost">每次消耗 ${forgeCost.credits} CR · ${forgeCost.intel} 情報</div>
+          <div class="forge-btn-row">
+            ${SLOT_META.map(
+              (m) => `<button type="button" class="forge-btn" data-forge="${m.slot}" ${canForge ? '' : 'disabled'}>鑄造${m.short}</button>`,
+            ).join('')}
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn-secondary" style="flex:1" id="btn-open-armory">管理晶片庫 (${store.data.chipInventory.length})</button>
+          <button type="button" class="btn-primary" style="flex:1.2" id="btn-quick-deploy">前往出擊</button>
+        </div>
+      </aside>
+    </div>
+  `;
+
+  container.querySelectorAll<HTMLButtonElement>('[data-gen]').forEach((btn) => {
+    btn.addEventListener('click', () => cb.onSelectGeneral(btn.dataset.gen as PlayableGeneralId));
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-forge]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const slot = btn.dataset.forge as ChipSlotType | undefined;
+      if (slot) cb.onForgeChip(slot);
+    });
+  });
+
+  container.querySelector('#btn-open-armory')?.addEventListener('click', () => cb.onOpenChipArmory());
+  container.querySelector('#btn-quick-deploy')?.addEventListener('click', () => cb.onQuickDeploy());
+}
+
+export function renderSquadView(
+  container: HTMLElement,
+  store: SaveStore,
+  selectedOperatorId: string,
+  openChipSlot: 0 | 1 | 2 | null,
+  cb: RosterCallbacks,
+): void {
+  const generalId = store.data.selectedGeneralId;
+  const gen = GENERALS[generalId];
+  const squadIds = store.data.activeSquadIds;
+  const opDef = OPERATOR_MAP[selectedOperatorId] ?? OPERATORS[0];
+  const opProg = store.data.operators[opDef.id];
+  const baseStats = computeEffectiveStats(opDef, opProg, store.data.chipInventory);
+  const syn = computeUnitSynergyMod(opDef.id, squadIds, generalId);
+  const stats = applySynergyMod(baseStats, syn.total);
+  const bonus = computeChipBonuses(opProg, store.data.chipInventory);
+  const nextStats =
+    opProg.level < 30
+      ? applySynergyMod(
+          computeEffectiveStats(opDef, { ...opProg, level: opProg.level + 1 }, store.data.chipInventory),
+          syn.total,
+        )
+      : stats;
+
+  const xpNeed = xpNeededForLevel(opProg.level);
+  const xpToNext = store.getXpToNextLevel(opDef.id);
+  const xpPct = Math.min(100, (opProg.xp / xpNeed) * 100);
+  const maxEst = estimateMaxLevels(opProg.level, opProg.xp, store.data.resources.xpPool, 5);
+  const squadEst = estimateSquadUpgrade(store);
+  const isDeployed = squadIds.includes(opDef.id);
+  const discount = getCorridorDiscount(store.data.resources.corridorHedging);
+  const promoteIntel = 20 * opProg.stars;
+  const promoteCredits = Math.round(400 * opProg.stars * discount);
+  const recruitCost = Math.round((opDef.recruitCostCredits ?? 1800) * discount);
 
   const opButtonsHtml = OPERATORS.map((o) => {
     const p = store.data.operators[o.id];
-    const dep = store.data.activeSquadIds.includes(o.id);
+    const dep = squadIds.includes(o.id);
+    const aff = getGeneralAffinity(generalId, o.id);
+    const affBadge = aff
+      ? `<span class="op-aff-badge ${aff.tier}">${aff.tier === 'core' ? '★王牌' : '◆適配'}</span>`
+      : '';
     return `
       <button
         class="op-pick-btn ${o.id === opDef.id ? 'selected' : ''} ${dep ? 'deployed' : ''} ${p.unlocked ? '' : 'locked'}"
@@ -189,11 +321,59 @@ export function renderRosterView(
             <span class="op-pick-callsign">${o.callsign}</span>
             <span class="op-pick-role" style="color:${o.accentHex}">${o.roleShort}</span>
           </div>
+          ${affBadge}
         </div>
         <span class="op-pick-meta">${p.unlocked ? `LV.${p.level} · ${dep ? '上陣' : '待命'}` : '未解鎖'}</span>
       </button>
     `;
   }).join('');
+
+  const bestGenerals = getBestGeneralsForOperator(opDef.id);
+  const coreRecs = bestGenerals
+    .filter((x) => x.entry.tier === 'core')
+    .map((x) => GENERALS[x.generalId].callsign)
+    .join(' / ');
+  const opBonds = getOperatorBondsForUnit(opDef.id, squadIds);
+
+  const synergyCardHtml = `
+    <div class="bond-card">
+      <div class="subpanel-head">
+        <span>將軍適配 &amp; 隊員搭檔特性</span>
+        <span>${gen.callsign}</span>
+      </div>
+      <div class="affinity-current ${syn.generalAffinity ? syn.generalAffinity.tier : 'none'}">
+        <div class="affinity-top">
+          <strong>${
+            syn.generalAffinity
+              ? `${syn.generalAffinity.tier === 'core' ? '★王牌適配' : '◆協同適配'}：${syn.generalAffinity.title}`
+              : '一般指揮（無專屬將軍加成）'
+          }</strong>
+          ${coreRecs ? `<span class="affinity-rec">王牌將軍：${coreRecs}</span>` : ''}
+        </div>
+        ${
+          syn.generalAffinity
+            ? `<div class="synergy-bonus-line">${formatSynergyMod(syn.generalAffinity.bonus)}</div>`
+            : `<div class="affinity-desc">改派 ${coreRecs || '適配將軍'} 指揮可獲得實戰屬性加成</div>`
+        }
+      </div>
+      <div class="bond-list">
+        ${opBonds
+          .map(({ bond, partnerId, active }) => {
+            const partner = OPERATOR_MAP[partnerId];
+            return `
+              <div class="bond-row ${active ? 'active' : 'inactive'}">
+                <div class="bond-row-head">
+                  <span>${bond.icon} <strong>${bond.name}</strong>（搭檔 ${partner?.callsign ?? partnerId}）</span>
+                  <span class="bond-state">${active ? '已啟動 ✓' : `編入 ${partner?.callsign ?? partnerId} 啟動`}</span>
+                </div>
+                <div class="synergy-bonus-line">${formatSynergyMod(bond.bonus)}</div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    </div>
+  `;
 
   const chipMap = new Map(store.data.chipInventory.map((c) => [c.id, c]));
 
@@ -282,14 +462,21 @@ export function renderRosterView(
             ? '<button type="button" class="chip-unequip-btn" data-pick-chip="">卸下目前晶片</button>'
             : ''
         }
-        <div class="chip-option-list">
-          ${optionsHtml || '<div class="chip-slot-summary">目前無可用晶片，可於左側黑市鑄造</div>'}
+        <div class="chip-option-list" data-scroll-id="chip-drawer-list">
+          ${optionsHtml || '<div class="chip-slot-summary">目前無可用晶片，可於「將軍」頁黑市鑄造</div>'}
         </div>
       </div>
     `;
   }
 
   const openingShield = stats.openingShield ?? 0;
+  const hpBoost = stats.hp - (baseStats.hp - bonus.hp);
+  const atkBoost = stats.atk - (baseStats.atk - bonus.atk);
+  const spdBoost = stats.spd - (baseStats.spd - bonus.spd);
+  const penBoost = Math.round((stats.pen - (baseStats.pen - bonus.pen)) * 100);
+  const potBoost = Math.round((stats.pot - (baseStats.pot - bonus.pot)) * 100);
+  const ctrBoost = Math.round((stats.counterChance - (baseStats.counterChance - bonus.counterChance)) * 100);
+
   const canTrainAny = opProg.level < 30 && store.data.resources.xpPool > 0;
   const trainNextLabel =
     opProg.level >= 30
@@ -312,43 +499,8 @@ export function renderRosterView(
       : `完成 OPS 1-2 並選擇「共享海事情報」免費解鎖；或走廊傾向 ≥ +20 時以軍費 ${recruitCost} CR 招募。`;
 
   container.innerHTML = `
-    <div class="roster-layout">
-      <aside class="roster-panel">
-        <div>
-          <div class="mission-code">${gen.callsign}</div>
-          <h2 class="section-title" style="margin-top:2px">${gen.doctrineName}</h2>
-          <p class="mission-brief" style="margin-top:4px">${gen.doctrineDesc}</p>
-        </div>
-        <div class="gen-switch-row">${genButtonsHtml}</div>
-        <div class="power-list">${powersHtml}</div>
-
-        <div class="combo-panel">
-          <div class="subpanel-head">小隊連攜效果（${combos.length}）</div>
-          <div class="combo-list">${combosHtml}</div>
-        </div>
-
-        <div class="forge-card">
-          <div class="subpanel-head">
-            <span>黑市戰術晶片鑄造</span>
-            <span class="forge-odds">精英率 ${eliteOdds}%</span>
-          </div>
-          <div class="forge-cost">每次消耗 ${forgeCost.credits} CR · ${forgeCost.intel} 情報</div>
-          <div class="forge-btn-row">
-            ${SLOT_META.map(
-              (m) => `<button type="button" class="forge-btn" data-forge="${m.slot}" ${canForge ? '' : 'disabled'}>鑄造${m.short}</button>`,
-            ).join('')}
-          </div>
-        </div>
-      </aside>
-
-      <div class="roster-stage-spacer">
-        <div class="synergy-pill">
-          將軍羈絆：${gen.synergyFaction === 'coalition' ? '聯邦' : '暗影/電戰'} ${synCount}/4（充能 +${synCount * 6}%）
-        </div>
-        <div class="stage-hint">即時 3D 小隊展示台 · 點選右側幹員可聚光預覽模型</div>
-      </div>
-
-      <aside class="roster-panel">
+    <div class="roster-layout split-2col">
+      <aside class="roster-panel" data-scroll-id="squad-picker">
         <div class="squad-upgrade-bar">
           <button type="button" class="squad-levelup-btn" id="btn-train-squad" ${squadEst.count > 0 ? '' : 'disabled'}>
             <span>先發均升 +1 LV</span>
@@ -359,6 +511,20 @@ export function renderRosterView(
 
         <div class="op-grid">${opButtonsHtml}</div>
 
+        <div style="display:flex;gap:8px;margin-top:auto">
+          <button type="button" class="btn-secondary" style="flex:1" id="btn-open-armory-left">管理晶片庫 (${store.data.chipInventory.length})</button>
+          <button type="button" class="btn-primary" style="flex:1" id="btn-quick-deploy-left">前往出擊</button>
+        </div>
+      </aside>
+
+      <div class="roster-stage-spacer">
+        <div class="synergy-pill">
+          目前選中：${opDef.callsign} · ${isDeployed ? '先發上陣' : '待命'}
+        </div>
+        <div class="stage-hint">即時 3D 模型聚光預覽</div>
+      </div>
+
+      <aside class="roster-panel" data-scroll-id="squad-detail">
         <div class="op-header-card">
           ${renderOperatorPortraitSvg(opDef.id, opDef.accentHex, 44)}
           <div class="op-header-main">
@@ -378,6 +544,8 @@ export function renderRosterView(
           </div>
           <div class="passive-desc">${opDef.passiveDesc}</div>
         </div>
+
+        ${synergyCardHtml}
 
         ${
           opProg.unlocked
@@ -401,14 +569,14 @@ export function renderRosterView(
               </div>
 
               <div class="stat-grid">
-                <div class="stat-cell"><span>HP</span><strong>${stats.hp}</strong>${bonus.hp > 0 ? `<em class="stat-delta">+${bonus.hp}</em>` : ''}</div>
-                <div class="stat-cell"><span>ATK</span><strong>${stats.atk}</strong>${bonus.atk > 0 ? `<em class="stat-delta">+${bonus.atk}</em>` : ''}</div>
-                <div class="stat-cell"><span>SPD</span><strong>${stats.spd}</strong>${bonus.spd > 0 ? `<em class="stat-delta">+${bonus.spd}</em>` : ''}</div>
-                <div class="stat-cell"><span>穿甲 PEN</span><strong>${Math.round(stats.pen * 100)}%</strong>${bonus.pen > 0 ? `<em class="stat-delta">+${Math.round(bonus.pen * 100)}%</em>` : ''}</div>
-                <div class="stat-cell"><span>干擾 POT</span><strong>${Math.round(stats.pot * 100)}%</strong>${bonus.pot > 0 ? `<em class="stat-delta">+${Math.round(bonus.pot * 100)}%</em>` : ''}</div>
-                <div class="stat-cell"><span>反擊 CTR</span><strong>${Math.round(stats.counterChance * 100)}%</strong>${bonus.counterChance > 0 ? `<em class="stat-delta">+${Math.round(bonus.counterChance * 100)}%</em>` : ''}</div>
+                <div class="stat-cell"><span>HP</span><strong>${stats.hp}</strong>${hpBoost > 0 ? `<em class="stat-delta">+${hpBoost}</em>` : ''}</div>
+                <div class="stat-cell"><span>ATK</span><strong>${stats.atk}</strong>${atkBoost > 0 ? `<em class="stat-delta">+${atkBoost}</em>` : ''}</div>
+                <div class="stat-cell"><span>SPD</span><strong>${stats.spd}</strong>${spdBoost > 0 ? `<em class="stat-delta">+${spdBoost}</em>` : ''}</div>
+                <div class="stat-cell"><span>穿甲 PEN</span><strong>${Math.round(stats.pen * 100)}%</strong>${penBoost > 0 ? `<em class="stat-delta">+${penBoost}%</em>` : ''}</div>
+                <div class="stat-cell"><span>干擾 POT</span><strong>${Math.round(stats.pot * 100)}%</strong>${potBoost > 0 ? `<em class="stat-delta">+${potBoost}%</em>` : ''}</div>
+                <div class="stat-cell"><span>反擊 CTR</span><strong>${Math.round(stats.counterChance * 100)}%</strong>${ctrBoost > 0 ? `<em class="stat-delta">+${ctrBoost}%</em>` : ''}</div>
               </div>
-              ${openingShield > 0 ? `<div class="opening-shield-pill">開場護盾 +${openingShield}（前 2 回合生效）</div>` : ''}
+              ${openingShield > 0 ? `<div class="opening-shield-pill">開場護盾 +${openingShield}（晶片與羈絆加成）</div>` : ''}
 
               <div class="chip-toolbar">
                 <button type="button" class="btn-secondary chip-toolbar-btn" id="btn-auto-equip-op">一鍵最佳配裝</button>
@@ -449,10 +617,6 @@ export function renderRosterView(
     </div>
   `;
 
-  container.querySelectorAll<HTMLButtonElement>('[data-gen]').forEach((btn) => {
-    btn.addEventListener('click', () => cb.onSelectGeneral(btn.dataset.gen as PlayableGeneralId));
-  });
-
   container.querySelectorAll<HTMLButtonElement>('[data-op]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (btn.dataset.op) cb.onSelectOperator(btn.dataset.op);
@@ -474,9 +638,8 @@ export function renderRosterView(
     cb.onAutoEquipOperator(opDef.id);
   });
 
-  container.querySelector('#btn-open-armory')?.addEventListener('click', () => {
-    cb.onOpenChipArmory();
-  });
+  container.querySelector('#btn-open-armory')?.addEventListener('click', () => cb.onOpenChipArmory());
+  container.querySelector('#btn-open-armory-left')?.addEventListener('click', () => cb.onOpenChipArmory());
 
   container.querySelectorAll<HTMLButtonElement>('[data-pick-chip]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -494,13 +657,6 @@ export function renderRosterView(
     });
   });
 
-  container.querySelectorAll<HTMLButtonElement>('[data-forge]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const slot = btn.dataset.forge as ChipSlotType | undefined;
-      if (slot) cb.onForgeChip(slot);
-    });
-  });
-
   container.querySelector('#btn-train-next')?.addEventListener('click', () => cb.onTrainNext(opDef.id));
   container.querySelector('#btn-train-max')?.addEventListener('click', () => cb.onTrainMax(opDef.id));
   container.querySelector('#btn-train-squad')?.addEventListener('click', () => cb.onTrainSquad());
@@ -508,4 +664,5 @@ export function renderRosterView(
   container.querySelector('#btn-toggle-squad')?.addEventListener('click', () => cb.onToggleSquad(opDef.id));
   container.querySelector('#btn-recruit-op')?.addEventListener('click', () => cb.onRecruit(opDef.id));
   container.querySelector('#btn-quick-deploy')?.addEventListener('click', () => cb.onQuickDeploy());
+  container.querySelector('#btn-quick-deploy-left')?.addEventListener('click', () => cb.onQuickDeploy());
 }

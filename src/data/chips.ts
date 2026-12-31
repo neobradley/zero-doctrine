@@ -179,6 +179,41 @@ export const INTEL_LOGS: IntelLogDef[] = [
     category: 'operation',
     body: '擊破 GEN. IRONCLAD 與 GEN. REDVOLT 的聯合陣線後，所有最高級別模擬突襲「終局突襲（Apex Raids）」的敵軍部署參數已全面解密開放挑戰。',
   },
+  {
+    id: 'log_m4_1',
+    code: 'ZD-401',
+    title: '解密檔案：常態檢疫與保費勒索',
+    category: 'operation',
+    body: '識別盒內記錄了「72 小時執法滯留＋航運再保撤保」的標準劇本——對手透過金融與保險槓桿，在不觸發正式宣戰的前提下勒緊海峽島鏈的能源與晶圓命脈。',
+  },
+  {
+    id: 'log_m4_2',
+    code: 'ZD-402',
+    title: '解密檔案：南洋外海影子中繼網',
+    category: 'operation',
+    body: '暗影中繼協調官以低價商用通訊模組偽裝漁船訊號，意圖誘使聯邦重火力誤擊南洋中轉港民用航道，藉此挑動搖擺走廊啟動全面避險反彈。',
+  },
+  {
+    id: 'log_c4_choice_a',
+    code: 'ZD-403A',
+    title: '外交備忘：中立航道聯合巡護憲章',
+    category: 'corridor',
+    body: '走廊各中轉港與聯邦建立透明海事監控與聯合護航機制，在尊重多邊避險的前提下確保了關鍵晶片與能源航道暢通。',
+  },
+  {
+    id: 'log_c4_choice_b',
+    code: 'ZD-403B',
+    title: '外交備忘：強制徵用的戰略代價',
+    category: 'corridor',
+    body: '單邊徵用港口雖在短期內補齊軍費與高階彈藥庫存，卻激化中立國對強權施壓的戒心，區域貿易與補給費率隨之攀升。',
+  },
+  {
+    id: 'log_m4_3',
+    code: 'ZD-404',
+    title: '解密檔案：零號準則終局報告',
+    category: 'operation',
+    body: '雙軌封鎖指揮鏈瓦解後，海峽航運保險逐步回穩；這場無聲暗戰證明，體制韌性與多邊平衡才是現代衝突的真正勝負手。',
+  },
 ];
 
 export const INTEL_LOG_MAP: Record<string, IntelLogDef> = Object.fromEntries(

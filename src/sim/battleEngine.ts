@@ -19,7 +19,9 @@ import type {
   StatusEffectType,
 } from '../data/types';
 import {
+  applySynergyMod,
   computeEffectiveStats,
+  computeUnitSynergyMod,
   getCorridorCooldownMult,
   getEffectiveStockpileCost,
   getSynergyCount,
@@ -124,7 +126,8 @@ export class BattleEngine {
     this.synergyBonusCount = getSynergyCount(squadDefs, this.allyGeneral.synergyFaction);
     this.energyGainMult = getCorridorCooldownMult(save.resources.corridorHedging);
 
-    // Build allied units
+    // Build allied units (with Chip + General Affinity + Operator Bond synergies)
+    const activeIds = squadDefs.map((d) => d.id);
     this.allies = squadDefs.map((def, i) => {
       const prog = save.operators[def.id] ?? {
         unlocked: true,
@@ -133,7 +136,9 @@ export class BattleEngine {
         stars: 2,
         chips: [null, null, null] as [null, null, null],
       };
-      const st = computeEffectiveStats(def, prog, save.chipInventory);
+      const baseSt = computeEffectiveStats(def, prog, save.chipInventory);
+      const syn = computeUnitSynergyMod(def.id, activeIds, save.selectedGeneralId);
+      const st = applySynergyMod(baseSt, syn.total);
       return {
         uid: `ally_${def.id}`,
         defId: def.id,

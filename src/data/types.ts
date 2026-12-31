@@ -60,7 +60,7 @@ export type SkillTargetType =
   | 'ally_all'
   | 'self';
 
-export type ActiveTab = 'campaign' | 'roster' | 'intel';
+export type ActiveTab = 'campaign' | 'general' | 'roster' | 'intel';
 
 export interface StatusEffect {
   type: StatusEffectType;
@@ -205,7 +205,7 @@ export interface DiplomaticDilemmaDef {
 
 export interface MissionDef {
   id: string;
-  chapter: 1 | 2 | 3 | 'apex';
+  chapter: 1 | 2 | 3 | 4 | 'apex';
   recommendedLevel?: number;
   code: string;
   title: string;

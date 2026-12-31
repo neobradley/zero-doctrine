@@ -47,16 +47,18 @@ interface JetRun {
 }
 
 function disposeObjectMaterials(obj: THREE.Object3D): void {
+  const materials = new Set<THREE.Material>();
   obj.traverse((child) => {
     if (child instanceof THREE.Mesh) {
       const mat = child.material;
       if (Array.isArray(mat)) {
-        mat.forEach((m) => m.dispose());
+        for (const m of mat) materials.add(m);
       } else if (mat) {
-        mat.dispose();
+        materials.add(mat);
       }
     }
   });
+  for (const m of materials) m.dispose();
 }
 
 export class VfxSystem {
@@ -79,11 +81,21 @@ export class VfxSystem {
   private flashGeo = new THREE.SphereGeometry(0.22, 8, 8);
   private pillarGeo = new THREE.CylinderGeometry(0.55, 0.72, 4.2, 16, 1, true);
   private slashGeo = new THREE.TorusGeometry(0.75, 0.09, 6, 14, Math.PI * 0.9);
+  private ghostBeamGeo = new THREE.CylinderGeometry(0.18, 0.65, 9, 10, 1, true);
+  private corridorGeo = new THREE.PlaneGeometry(7.2, 2.2);
+  private a10HullGeo = new THREE.BoxGeometry(0.65, 0.48, 3.3);
+  private a10WingGeo = new THREE.BoxGeometry(4.4, 0.1, 0.85);
+  private a10TailGeo = new THREE.BoxGeometry(1.7, 0.09, 0.55);
+  private a10FinGeo = new THREE.BoxGeometry(0.08, 0.72, 0.55);
+  private a10EngGeo = new THREE.CylinderGeometry(0.24, 0.24, 1.15, 8);
+  private a10CanopyGeo = new THREE.BoxGeometry(0.36, 0.22, 0.7);
+  private a10MuzzleGeo = new THREE.SphereGeometry(0.22, 6, 6);
   private tempVec = new THREE.Vector3();
 
   constructor() {
     this.group = new THREE.Group();
     this.beamGeo.rotateX(Math.PI / 2);
+    this.a10EngGeo.rotateX(Math.PI / 2);
   }
 
   clear(): void {
@@ -504,7 +516,7 @@ export class VfxSystem {
       this.shakeAmount = Math.max(this.shakeAmount, 0.32);
     } else if (type === 'ghost_drop') {
       const beam = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.65, 9, 10, 1, true),
+        this.ghostBeamGeo,
         new THREE.MeshBasicMaterial({
           color: 0x2dd4bf,
           transparent: true,
@@ -582,7 +594,7 @@ export class VfxSystem {
     }
 
     const corridor = new THREE.Mesh(
-      new THREE.PlaneGeometry(7.2, 2.2),
+      this.corridorGeo,
       new THREE.MeshBasicMaterial({
         color: 0xf97316,
         transparent: true,
@@ -601,33 +613,31 @@ export class VfxSystem {
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, flatShading: true });
     const noseGlow = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
 
-    jet.add(new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.48, 3.3), hullMat));
-    const wings = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.1, 0.85), hullMat);
+    jet.add(new THREE.Mesh(this.a10HullGeo, hullMat));
+    const wings = new THREE.Mesh(this.a10WingGeo, hullMat);
     wings.position.set(0, -0.05, 0.1);
     jet.add(wings);
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.09, 0.55), hullMat);
+    const tail = new THREE.Mesh(this.a10TailGeo, hullMat);
     tail.position.set(0, 0.15, -1.4);
     jet.add(tail);
-    const finL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.72, 0.55), hullMat);
+    const finL = new THREE.Mesh(this.a10FinGeo, hullMat);
     finL.position.set(-0.82, 0.42, -1.4);
     jet.add(finL);
-    const finR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.72, 0.55), hullMat);
+    const finR = new THREE.Mesh(this.a10FinGeo, hullMat);
     finR.position.set(0.82, 0.42, -1.4);
     jet.add(finR);
 
-    const engGeo = new THREE.CylinderGeometry(0.24, 0.24, 1.15, 8);
-    engGeo.rotateX(Math.PI / 2);
-    const engL = new THREE.Mesh(engGeo, darkMat);
+    const engL = new THREE.Mesh(this.a10EngGeo, darkMat);
     engL.position.set(-0.55, 0.32, -0.82);
     jet.add(engL);
-    const engR = new THREE.Mesh(engGeo, darkMat);
+    const engR = new THREE.Mesh(this.a10EngGeo, darkMat);
     engR.position.set(0.55, 0.32, -0.82);
     jet.add(engR);
 
-    const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.22, 0.7), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    const canopy = new THREE.Mesh(this.a10CanopyGeo, new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
     canopy.position.set(0, 0.28, 0.72);
     jet.add(canopy);
-    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.22, 6, 6), noseGlow);
+    const muzzle = new THREE.Mesh(this.a10MuzzleGeo, noseGlow);
     muzzle.position.set(0, -0.1, 1.8);
     jet.add(muzzle);
 
@@ -756,5 +766,28 @@ export class VfxSystem {
         }
       }
     }
+  }
+
+  dispose(): void {
+    this.clear();
+    this.tracerGeo.dispose();
+    this.shellGeo.dispose();
+    this.sparkGeo.dispose();
+    this.ringGeo.dispose();
+    this.beamGeo.dispose();
+    this.segGeo.dispose();
+    this.domeGeo.dispose();
+    this.flashGeo.dispose();
+    this.pillarGeo.dispose();
+    this.slashGeo.dispose();
+    this.ghostBeamGeo.dispose();
+    this.corridorGeo.dispose();
+    this.a10HullGeo.dispose();
+    this.a10WingGeo.dispose();
+    this.a10TailGeo.dispose();
+    this.a10FinGeo.dispose();
+    this.a10EngGeo.dispose();
+    this.a10CanopyGeo.dispose();
+    this.a10MuzzleGeo.dispose();
   }
 }

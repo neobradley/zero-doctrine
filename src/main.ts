@@ -3,7 +3,7 @@ import './styles.css';
 import { EVENT_MAP } from './data/events';
 import { MISSIONS } from './data/missions';
 import { OPERATOR_MAP } from './data/operators';
-import type { ActiveTab, BattleMode, BattleSpeed, MissionDef } from './data/types';
+import type { ActiveTab, BattleMode, BattleSpeed, ChipSlotType, MissionDef } from './data/types';
 import { SfxEngine } from './audio/sfx';
 import { SceneManager } from './render/sceneManager';
 import { BattleEngine } from './sim/battleEngine';
@@ -14,7 +14,8 @@ import type { CampaignTab } from './ui/campaignView';
 import { renderChipArmoryModal } from './ui/chipArmoryModal';
 import type { ChipArmoryState } from './ui/chipArmoryModal';
 import { renderIntelView } from './ui/intelView';
-import { renderRosterView } from './ui/rosterView';
+import { renderGeneralView, renderSquadView } from './ui/rosterView';
+import type { RosterCallbacks } from './ui/rosterView';
 
 // Register PWA offline Service Worker safely
 initPwa();
@@ -55,12 +56,21 @@ function syncRosterStage(): void {
 
 syncRosterStage();
 
-// Unlock Web Audio on first user interaction
+// Unlock Web Audio on first user interaction (desktop + mobile touch/keyboard)
 const unlockOnce = () => {
   sfx.unlock();
-  window.removeEventListener('pointerdown', unlockOnce);
+  if (sfx.isUnlocked()) {
+    window.removeEventListener('pointerdown', unlockOnce);
+    window.removeEventListener('touchstart', unlockOnce);
+    window.removeEventListener('keydown', unlockOnce);
+  }
 };
 window.addEventListener('pointerdown', unlockOnce);
+window.addEventListener('touchstart', unlockOnce, { passive: true });
+window.addEventListener('keydown', unlockOnce);
+document.addEventListener('visibilitychange', () => {
+  sfx.setPageVisible(!document.hidden);
+});
 
 // Handle canvas resize cleanly (including Artifact side-pane resizes)
 window.addEventListener('resize', () => scene.resize());
@@ -81,8 +91,32 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 });
 
+function captureScrollPositions(root: HTMLElement): Map<string, number> {
+  const saved = new Map<string, number>();
+  const body = root.querySelector<HTMLElement>('#shell-body');
+  if (body) saved.set('__shell_body__', body.scrollTop);
+  root.querySelectorAll<HTMLElement>('[data-scroll-id]').forEach((el) => {
+    const id = el.dataset.scrollId;
+    if (id) saved.set(id, el.scrollTop);
+  });
+  return saved;
+}
+
+function restoreScrollPositions(root: HTMLElement, saved: Map<string, number>): void {
+  const body = root.querySelector<HTMLElement>('#shell-body');
+  const bodyTop = saved.get('__shell_body__');
+  if (body && bodyTop !== undefined) body.scrollTop = bodyTop;
+  root.querySelectorAll<HTMLElement>('[data-scroll-id]').forEach((el) => {
+    const id = el.dataset.scrollId;
+    if (!id) return;
+    const top = saved.get(id);
+    if (top !== undefined) el.scrollTop = top;
+  });
+}
+
 function mountArmoryIfOpen(): void {
-  if (!chipArmoryOpen || activeTab !== 'roster') return;
+  if (!chipArmoryOpen || (activeTab !== 'roster' && activeTab !== 'general')) return;
+  const savedScroll = captureScrollPositions(uiRoot);
   renderChipArmoryModal(uiRoot, store, selectedOperatorId, chipArmoryState, {
     onClose: () => {
       sfx.playClick();
@@ -158,25 +192,34 @@ function mountArmoryIfOpen(): void {
       showTempBanner(`已批次拆解 ${res.count} 片閒置${lbl}晶片（+${res.refund} CR）`);
     },
   });
+  restoreScrollPositions(uiRoot, savedScroll);
 }
 
-function renderShell(): void {
+function renderShell(preserveScroll = true): void {
+  const savedScroll = preserveScroll ? captureScrollPositions(uiRoot) : null;
   currentEngine = null;
   currentHud = null;
   hitstopTimer = 0;
-  scene.setSceneMode('roster');
-  syncRosterStage();
+  sfx.setAmbience('roster');
+  if (activeTab === 'general') {
+    scene.setSceneMode('general');
+    scene.setShowcaseGeneral(store.data.selectedGeneralId);
+  } else {
+    scene.setSceneMode('roster');
+    syncRosterStage();
+  }
 
   const { resources } = store.data;
   uiRoot.innerHTML = `
     <header class="app-topbar">
       <div class="brand-wrap">
         <h1 class="brand-title">ZERO DOCTRINE</h1>
-        <span class="brand-sub">特勤將軍 v3.1</span>
+        <span class="brand-sub">特勤將軍 v3.2</span>
       </div>
       <nav class="nav-tabs" aria-label="主導覽">
         <button class="nav-tab ${activeTab === 'campaign' ? 'active' : ''}" data-tab="campaign">戰役</button>
-        <button class="nav-tab ${activeTab === 'roster' ? 'active' : ''}" data-tab="roster">小隊與將軍</button>
+        <button class="nav-tab ${activeTab === 'general' ? 'active' : ''}" data-tab="general">將軍</button>
+        <button class="nav-tab ${activeTab === 'roster' ? 'active' : ''}" data-tab="roster">小隊</button>
         <button class="nav-tab ${activeTab === 'intel' ? 'active' : ''}" data-tab="intel">情報檔案</button>
       </nav>
       <div class="resource-strip">
@@ -185,16 +228,18 @@ function renderShell(): void {
         <span class="res-chip hide-sm"><span class="res-label">情報</span><span class="res-val">${resources.intel}</span></span>
       </div>
     </header>
-    <main class="shell-body ${activeTab === 'roster' ? 'roster-mode' : ''}" id="shell-body"></main>
+    <main class="shell-body ${activeTab === 'roster' || activeTab === 'general' ? 'roster-mode' : ''}" id="shell-body"></main>
   `;
 
   uiRoot.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       sfx.playClick();
-      activeTab = btn.dataset.tab as ActiveTab;
+      const nextTab = btn.dataset.tab as ActiveTab;
+      const changed = nextTab !== activeTab;
+      activeTab = nextTab;
       openChipSlot = null;
       chipArmoryOpen = false;
-      renderShell();
+      renderShell(!changed);
     });
   });
 
@@ -239,12 +284,12 @@ function renderShell(): void {
         selectedOperatorId = store.data.activeSquadIds[0] ?? 'fogbell';
         lastRosterKey = '';
         scene.setCutInEnabled(store.data.settings.cutInEnabled !== false);
-        renderShell();
+        renderShell(false);
         showTempBanner('已重置戰役與小隊存檔');
       },
     });
-  } else if (activeTab === 'roster') {
-    renderRosterView(body, store, selectedOperatorId, openChipSlot, {
+  } else if (activeTab === 'general' || activeTab === 'roster') {
+    const rosterCallbacks: RosterCallbacks = {
       onSelectGeneral: (id) => {
         sfx.playClick();
         store.selectGeneral(id);
@@ -350,7 +395,7 @@ function renderShell(): void {
         chipArmoryOpen = true;
         mountArmoryIfOpen();
       },
-      onForgeChip: (slot) => {
+      onForgeChip: (slot: ChipSlotType) => {
         const res = store.forgeChip(slot);
         if (!res) return;
         sfx.playForge();
@@ -371,12 +416,20 @@ function renderShell(): void {
         activeTab = 'campaign';
         openChipSlot = null;
         chipArmoryOpen = false;
-        renderShell();
+        renderShell(false);
       },
-    });
+    };
+    if (activeTab === 'general') {
+      renderGeneralView(body, store, rosterCallbacks);
+    } else {
+      renderSquadView(body, store, selectedOperatorId, openChipSlot, rosterCallbacks);
+    }
     mountArmoryIfOpen();
   } else {
     renderIntelView(body, store);
+  }
+  if (savedScroll) {
+    restoreScrollPositions(uiRoot, savedScroll);
   }
 }
 
@@ -405,6 +458,10 @@ function startBattle(mission: MissionDef): void {
   scene.setSceneMode('battle');
   scene.setCutInEnabled(cutInOn);
   scene.setupBattle(currentEngine.allies, currentEngine.enemies, mission.mood, mission.type);
+  sfx.setAmbience('battle', mission.mood);
+  if (mission.type === 'boss' || mission.enemies.some((e) => e.isBoss)) {
+    sfx.playAlert('boss');
+  }
 
   currentHud = new BattleHud(uiRoot, store.data.settings.muted, cutInOn, {
     onModeChange: (mode: BattleMode) => {
@@ -419,6 +476,7 @@ function startBattle(mission: MissionDef): void {
     },
     onToggleMute: () => {
       sfx.muted = !sfx.muted;
+      if (!sfx.muted) sfx.unlock();
       store.setSettings({ muted: sfx.muted });
     },
     onToggleCutIn: () => {
@@ -431,22 +489,14 @@ function startBattle(mission: MissionDef): void {
     onRetreat: () => {
       sfx.playClick();
       activeTab = 'campaign';
-      renderShell();
+      renderShell(false);
     },
     onExtractEndless: () => {
       sfx.playClick();
       currentEngine?.extractEndless();
     },
     onUsePower: (powerId) => {
-      if (!currentEngine) return;
-      const ok = currentEngine.useGeneralPower(powerId);
-      if (ok) {
-        if (powerId === 'a10' || powerId === 'carpet' || powerId === 'drone_swarm' || powerId === 'rocket_barrage') {
-          sfx.playA10();
-        } else {
-          sfx.playEmp();
-        }
-      }
+      currentEngine?.useGeneralPower(powerId);
     },
     onManualSkill: (skillIdx) => {
       sfx.playClick();
@@ -471,14 +521,14 @@ function startBattle(mission: MissionDef): void {
     onReturnCampaign: () => {
       sfx.playClick();
       activeTab = 'campaign';
-      renderShell();
+      renderShell(false);
     },
     onGoRoster: () => {
       sfx.playClick();
       activeTab = 'roster';
       openChipSlot = null;
       chipArmoryOpen = false;
-      renderShell();
+      renderShell(false);
     },
     onChooseDilemma: (dilemmaId, opt) => {
       sfx.playClick();
@@ -522,7 +572,11 @@ function frame(now: number): void {
         else if (ev.type === 'heal') sfx.playHeal();
         else if (ev.type === 'status' && (ev.vfxStyle === 'phalanx_dome' || ev.vfxStyle === 'repair_beam')) {
           sfx.playAttack(ev.vfxStyle, true);
-        } else if (ev.type === 'general_power' && ev.team === 'enemy') sfx.playShot(true);
+        } else if (ev.type === 'general_power' && ev.vfxType) {
+          sfx.playGeneralPower(ev.vfxType, ev.team === 'ally');
+        } else if (ev.type === 'reinforcement') sfx.playAlert('reinforcement');
+        else if (ev.type === 'roe_tighten') sfx.playAlert('roe');
+        else if (ev.type === 'objective_phase') sfx.playAlert('wave');
 
         if (allowHitstop) {
           if (ev.type === 'general_power' && (ev.team === 'ally' || (ev.powerTier ?? 0) >= 5)) {

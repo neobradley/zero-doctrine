@@ -16,6 +16,10 @@
   - 重建 `src/render/unitMeshFactory.ts`：全部 12 款 3D 單位模型升級為 `RoundedBoxGeometry` / `CapsuleGeometry` 倒角結構、多零件武器、旋轉四軸旋翼與待機呼吸／掃視關節。
   - 升級 `src/render/helideckDiorama.ts` 與 `src/render/sceneManager.ts`：斜角護欄、欄杆、艦橋狹縫窗、探照燈光錐、嵌入式 LED、22×22 動態海浪（法線節流 ~6Hz）、`RoomEnvironment` IBL 與 1024×1024 `PCFSoftShadowMap`。
   - 升級 `src/ui/portraits.ts`：8 張分層戰術干員半身 SVG（零 `<defs>` ID，防止 DOM 碰撞）。
+- **v3.2（工程加固 × 第 4 章《灰色海峽》 × 音效強化）**：
+  - `tsconfig.json` 啟用 `"strict": true`；`unitMeshFactory.ts` / `vfxSystem.ts` / `sceneManager.ts` 補齊 WebGL 幾何／材質釋放與共享貼圖保護，並新增 `src/render/renderLifecycle.test.ts`。
+  - 模組化拆分 `src/data/missions/`（`shared.ts`、`chapter1..4.ts`、`apex.ts`、`endless.ts`），新增第 4 章《灰色海峽》（`m4_1..m4_3`，LV.19–25）、外交抉擇 `dilemma_corridor_charter` 與 5 筆情報日誌（`log_m4_1..log_m4_3`、`log_c4_choice_a/b`）。
+  - 升級 `src/audio/sfx.ts`：補齊全部 12 招將軍大招獨立合成音效（含敵方音高區分）、Boss/增援/波次/ROE 警示音、分頁隱藏靜音與甲板／海面環境音，並新增 `src/audio/sfx.test.ts`。
 
 ## 交接前已驗證項目
 
